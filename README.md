@@ -29,6 +29,13 @@ The Rock Papers Scissors employee portal: attendance, leaves, tasks, payslips an
   - It adds the leads that pass as verified and hands them to telecallers.
   - It emails the founder by 9:15.
   - Settings live in `lead_engine_config`. It needs the `ANTHROPIC_API_KEY` and `RESEND_API_KEY` secrets.
+- **Website enquiries:** the "Talk to us" form on rockpapersscissors.in posts to `supabase/functions/website-enquiry`. Each one is saved,
+  emailed to info@, shown to the founder and sales team (Website enquiries) and copied to Google Sheets.
+- **Leads download:** Leads → Download Excel / CSV (phone and laptop; the Android app opens the share sheet). The founder can also
+  send every lead to the Google Sheet.
+- **Field sales tracking:** employees with the Field sales role record login, logout, punch in/out and a location every 15 minutes
+  while punched in (`field_track`, can't be edited). The Android app keeps tracking with the phone locked. Founder/HR: Field team.
+- **Google Sheets:** one "RPS Data" sheet fed by `google-sheets/Code.gs`. Setup: `google-sheets/SETUP.md`.
 - **Invites:** `supabase/functions/invite-employee` runs on Supabase. It checks the caller is HR or the founder, then sends the invite.
 
 The publishable key in `index.html` is public by design. Without a signed-in employee it can read nothing.

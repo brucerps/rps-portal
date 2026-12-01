@@ -564,7 +564,7 @@ async function picked(id,kind){var v=$(id).value;if(v!="__new")return v;var t=($
  await q(sb().from("crm_options").insert({kind:kind,code:code,label:t,created_by:SESS.id}));OPTS[kind].push([code,t]);OPTL=0;return code}
 function lbl(kind,code){var x=OPTS[kind].filter(function(o){return o[0]==code})[0];return x?x[1]:code}
 function tagC(code){return code?"<span class='tag c-violet'>"+esc(lbl("stage",code))+"</span>":""}
-var ROLES=[["designer","Designer"],["video_editor","Video editor"],["content_writer","Content writer"],["social_media_manager","Social media manager"],["account_manager","Account manager"],["lead_generation","Lead generation"],["verifier","Verifier"],["telecaller","Telecaller"],["sales","Sales"],["department_head","Department head"],["research","Research"],["strategy","Strategy"],["proposal","Proposals"],["finance","Finance"],["hr","HR"],["admin","Admin (founder)"]];
+var ROLES=[["designer","Designer"],["video_editor","Video editor"],["content_writer","Content writer"],["social_media_manager","Social media manager"],["account_manager","Account manager"],["lead_generation","Lead generation"],["verifier","Verifier"],["telecaller","Telecaller"],["sales","Sales"],["field_sales","Field sales"],["department_head","Department head"],["research","Research"],["strategy","Strategy"],["proposal","Proposals"],["finance","Finance"],["hr","HR"],["admin","Admin (founder)"]];
 var OUT=[["interested","Interested","c-mint"],["no_answer","No answer","c-amber"],["call_later","Call later","c-violet"],["dm_unavailable","Decision-maker away","c-ion"],["not_interested","Not interested","c-fire"],["wrong_number","Wrong number","c-fire"],["do_not_contact","Do not contact","c-fire"]];
 var LEADS=[],STAFF=[],SRC=[],FOL=[],TEAM=[],PER="month",VF="verification_pending",FF="due",TF="overdue",PST=null,TIMER=null,OPEN=null;
 function sb(){return SB}
@@ -2148,6 +2148,7 @@ document.addEventListener("keydown",function(e){if(e.target&&e.target.id=="mayaI
   cur.style.transform="translate3d("+x.toFixed(1)+"px,"+y.toFixed(1)+"px,0)";cur.classList.toggle("hot",hot);cur.classList.toggle("txt",tf);requestAnimationFrame(frame)}
  requestAnimationFrame(frame)})();
 </script>
+<script src="crm-extra.js?v=1"></script>
 <script>if("serviceWorker" in navigator)window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})});</script>
 </body>
 </html>
