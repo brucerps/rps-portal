@@ -35,6 +35,9 @@ The Rock Papers Scissors employee portal: attendance, leaves, tasks, payslips an
   send every lead to the Google Sheet.
 - **Field sales tracking:** employees with the Field sales role record login, logout, punch in/out and a location every 15 minutes
   while punched in (`field_track`, can't be edited). The Android app keeps tracking with the phone locked. Founder/HR: Field team.
+- **Field collections:** founder/HR/department heads upload the month's customer list (Excel/CSV) under Collections; each collector
+  (Field collections role) gets My collections with call / navigate / route buttons and records every visit with GPS. Reports show
+  visited vs assigned, ₹ collected vs due, visits at the house vs away, km travelled and the route, per day or month.
 - **Google Sheets:** one "RPS Data" sheet fed by `google-sheets/Code.gs`. Setup: `google-sheets/SETUP.md`.
 - **Invites:** `supabase/functions/invite-employee` runs on Supabase. It checks the caller is HR or the founder, then sends the invite.
 

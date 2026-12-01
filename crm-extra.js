@@ -14,7 +14,7 @@
   function empty(t) { return "<p class=note style='padding:14px 0'>" + t + "</p>"; }
   var CAP = window.Capacitor, APP = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
   function plug(n) { try { return APP ? (CAP.Plugins[n] || (CAP.registerPlugin && CAP.registerPlugin(n))) : null; } catch (e) { return null; } }
-  function isField() { return !!(window.SESS && (SESS.roles || []).indexOf("field_sales") >= 0); }
+  function isField() { return !!(window.SESS && (SESS.roles || []).some(function (r) { return r === "field_sales" || r === "collections"; })); }
   function salesy() { return FOUND || (SESS && (SESS.roles || []).some(function (r) { return ["sales", "telecaller", "department_head", "lead_generation", "field_sales"].indexOf(r) >= 0; })); }
   function istDay(d) { return new Date((d ? new Date(d) : new Date()).getTime() + 330 * 6e4).toISOString().slice(0, 10); }
   function tmIST(t) { return new Date(t).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }); }
@@ -339,6 +339,7 @@
     if (window.S && S.R) { var _l = S.R.sleads; if (_l && !_l.rpsx) { S.R.sleads = function () { leadsButtons(); return _l.apply(this, arguments); }; S.R.sleads.rpsx = 1; } }
   }
 
-  window.RPSX = { exportLeads: exportLeads, enquiries: enquiries, enqSet: enqSet, enqCsv: enqCsv, field: field, fieldCsv: fieldCsv, sheetsSave: sheetsSave };
+  window.RPSX = { exportLeads: exportLeads, enquiries: enquiries, enqSet: enqSet, enqCsv: enqCsv, field: field, fieldCsv: fieldCsv, sheetsSave: sheetsSave,
+    util: { q: q, err: err, empty: empty, saveFile: saveFile, csvText: csvText, load: load, css: css, istDay: istDay, tmIST: tmIST, dtIST: dtIST, isField: isField, lastFix: function () { return FT.fix; } } };
   sections(); menus(); hook();
 })();

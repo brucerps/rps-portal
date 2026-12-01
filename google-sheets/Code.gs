@@ -1,29 +1,35 @@
 /**
  * RPS Data — Google Sheets bridge for Rock Papers Scissors
  *
- * Paste this whole file into the Google Sheet's Extensions → Apps Script editor, set SECRET below to the
- * code the portal shows (Founder → Google Sheets), then Deploy → New deployment → Web app
- * (Execute as: Me, Who has access: Anyone) and paste the web-app URL back into the portal.
+ * Paste this whole file into the Google Sheet's Extensions → Apps Script editor, then Deploy → New deployment →
+ * Web app (Execute as: Me, Who has access: Anyone) and paste the web-app URL into the portal
+ * (Field team → Google Sheets & alerts → Save & send a test row).
  *
  * Tabs it keeps up to date (created automatically the first time):
  *   Website enquiries   — every "Talk to us" form from rockpapersscissors.in
  *   Leads               — rewritten in full each time the founder presses "Send to Google Sheet"
  *   Field activity      — every field-sales event from every employee (summary)
  *   <ID · Name>         — one tab per field-sales employee: login, logout, punch in/out and a ping every 15 min
+ *   Collection visits   — every customer visit recorded by the collections team, with amount and where it was recorded
  */
-var SECRET = 'PASTE_THE_CODE_FROM_THE_PORTAL_HERE';
 var TZ = 'Asia/Kolkata';
 
+// The secret code is learnt from the first message the portal sends ("Save & send a test row"), then every later
+// message must carry the same code. To reset it: Project Settings → Script properties → delete RPS_SECRET.
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     var msg = JSON.parse(e.postData.contents);
-    if (msg.secret !== SECRET) return out({ ok: false, error: 'wrong secret' });
+    var props = PropertiesService.getScriptProperties(), known = props.getProperty('RPS_SECRET');
+    if (!msg.secret || String(msg.secret).length < 20) return out({ ok: false, error: 'no secret' });
+    if (!known) props.setProperty('RPS_SECRET', String(msg.secret));
+    else if (msg.secret !== known) return out({ ok: false, error: 'wrong secret' });
     var d = msg.data || {};
     if (msg.type === 'enquiry') enquiry(d);
     else if (msg.type === 'track') track(d);
     else if (msg.type === 'leads') leads(d);
+    else if (msg.type === 'visit') collectionVisit(d);
     else if (msg.type === 'test') tab('Connection test', ['Received at', 'Sent at (IST)']).appendRow([new Date(), d.at]);
     return out({ ok: true });
   } catch (err) {
@@ -49,6 +55,14 @@ function track(d) {
   tab('Field activity', head).appendRow(row);
   var name = (String(d.code || 'Unknown') + ' · ' + String(d.name || '')).slice(0, 90).replace(/[\[\]*?:\/\\]/g, '');
   tab(name, head).appendRow(row);
+}
+
+var OUTCOME = { collected: 'Collected', partial: 'Part paid', promised: 'Promised', not_home: 'Not at home', refused: 'Refused', wrong_address: 'Wrong address', rescheduled: 'Rescheduled' };
+function collectionVisit(d) {
+  var map = (d.lat != null && d.lng != null) ? 'https://www.google.com/maps?q=' + d.lat + ',' + d.lng : '';
+  var where = d.distance_m == null ? (map ? 'Location saved' : 'No GPS') : (d.distance_m <= 200 ? 'At house' : d.distance_m + ' m away');
+  tab('Collection visits', ['Time (IST)', 'Employee ID', 'Employee', 'Customer', 'Loan / account', 'Due date', 'Amount due', 'Outcome', 'Amount received', 'Paid by', 'Promised on', 'Where', 'Map', 'Note'])
+    .appendRow([d.at, d.code, d.name, d.customer, d.ref, d.due_date, d.amount_due, OUTCOME[d.outcome] || d.outcome, d.amount || 0, d.mode, d.promise, where, map, d.note]);
 }
 
 function leads(rows) {
