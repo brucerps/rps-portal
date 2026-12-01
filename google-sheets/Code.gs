@@ -11,6 +11,7 @@
  *   Field activity      — every field-sales event from every employee (summary)
  *   <ID · Name>         — one tab per field-sales employee: login, logout, punch in/out and a ping every 15 min
  *   Collection visits   — every customer visit recorded by the collections team, with amount and where it was recorded
+ *   Daily summary       — one row per person per day: trip start + selfie, lunch, trip end, hours worked, km, gaps, collections
  */
 var TZ = 'Asia/Kolkata';
 
@@ -30,6 +31,7 @@ function doPost(e) {
     else if (msg.type === 'track') track(d);
     else if (msg.type === 'leads') leads(d);
     else if (msg.type === 'visit') collectionVisit(d);
+    else if (msg.type === 'day') daySummary(d);
     else if (msg.type === 'test') tab('Connection test', ['Received at', 'Sent at (IST)']).appendRow([new Date(), d.at]);
     return out({ ok: true });
   } catch (err) {
@@ -46,12 +48,13 @@ function enquiry(d) {
     .appendRow([d.at, d.name, txt(d.phone), d.email, d.company, d.service, d.budget, d.message, d.page, 'New', d.id]);
 }
 
-var KIND = { consent: 'Agreed to tracking', login: 'Logged in', logout: 'Logged out', punch_in: 'Punched in', punch_out: 'Punched out', ping: 'Location (15 min)' };
+var KIND = { consent: 'Agreed to tracking', login: 'Logged in', logout: 'Logged out', punch_in: 'Punched in', punch_out: 'Punched out', ping: 'Location (15 min)',
+  trip_start: 'Started trip (selfie)', lunch_start: 'Lunch break', lunch_end: 'Back from lunch', trip_end: 'Ended trip' };
 
 function track(d) {
   var map = (d.lat != null && d.lng != null) ? 'https://www.google.com/maps?q=' + d.lat + ',' + d.lng : '';
-  var row = [d.at, d.code, d.name, KIND[d.kind] || d.kind, d.lat, d.lng, d.accuracy, map, d.battery, d.source, d.note];
-  var head = ['Time (IST)', 'Employee ID', 'Name', 'Event', 'Latitude', 'Longitude', 'Accuracy (m)', 'Map', 'Battery %', 'From', 'Note'];
+  var row = [d.at, d.code, d.name, KIND[d.kind] || d.kind, d.lat, d.lng, d.accuracy, map, d.km || 0, d.battery, d.source, d.photo || '', d.note];
+  var head = ['Time (IST)', 'Employee ID', 'Name', 'Event', 'Latitude', 'Longitude', 'Accuracy (m)', 'Map', 'Km since last', 'Battery %', 'From', 'Selfie', 'Note'];
   tab('Field activity', head).appendRow(row);
   var name = (String(d.code || 'Unknown') + ' · ' + String(d.name || '')).slice(0, 90).replace(/[\[\]*?:\/\\]/g, '');
   tab(name, head).appendRow(row);
@@ -63,6 +66,21 @@ function collectionVisit(d) {
   var where = d.distance_m == null ? (map ? 'Location saved' : 'No GPS') : (d.distance_m <= 200 ? 'At house' : d.distance_m + ' m away');
   tab('Collection visits', ['Time (IST)', 'Employee ID', 'Employee', 'Customer', 'Loan / account', 'Due date', 'Amount due', 'Outcome', 'Amount received', 'Paid by', 'Promised on', 'Where', 'Map', 'Note'])
     .appendRow([d.at, d.code, d.name, d.customer, d.ref, d.due_date, d.amount_due, OUTCOME[d.outcome] || d.outcome, d.amount || 0, d.mode, d.promise, where, map, d.note]);
+}
+
+// one row per person per finished day: HR filters this tab by name to see date-to-date history
+function daySummary(d) {
+  var head = ['Date', 'Employee ID', 'Name', 'Trip start', 'Start map', 'Selfie', 'Lunch start', 'Lunch end', 'Lunch (min)', 'Trip end', 'End map',
+    'Worked', 'Km travelled', 'Location points', 'Gaps (>25 min)', 'Customers assigned', 'Visited', 'Due (₹)', 'Collected (₹)'];
+  var row = [txt(d.day), d.code, d.name, d.trip_start, d.start_map, d.selfie, d.lunch_start, d.lunch_end, d.lunch_min, d.trip_end, d.end_map,
+    d.worked, d.km, d.points, d.gaps, d.assigned, d.visited, d.due, d.collected];
+  var sh = tab('Daily summary', head), last = sh.getLastRow();
+  // a second "end trip" on the same day replaces that day's row instead of adding another
+  if (last > 1) {
+    var keys = sh.getRange(2, 1, last - 1, 2).getDisplayValues();
+    for (var i = keys.length - 1; i >= 0; i--) if (keys[i][0] === String(d.day) && keys[i][1] === String(d.code)) { sh.getRange(i + 2, 1, 1, head.length).setValues([row]); return; }
+  }
+  sh.appendRow(row);
 }
 
 function leads(rows) {

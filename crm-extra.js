@@ -121,16 +121,35 @@
     var a = queue(); if (!a.length || !SB || !SESS) return;
     var r = await SB.from("field_track").insert(a); if (!r.error) setQueue([]);
   }
-  async function record(kind, fix, note) {
+  async function record(kind, fix, note, extra) {
     if (!SESS || !SB) return;
     var row = { kind: kind, at: new Date().toISOString(), source: APP ? "app" : "web", battery: await battery(), note: note || null };
     if (fix && fix.la != null) { row.lat = fix.la; row.lng = fix.ln; row.accuracy = fix.ac; }
+    row.trip_m = Math.min(500000, Math.round(odo())); odoReset();          // metres moved since the last saved row, added up on the phone
+    if (extra) Object.keys(extra).forEach(function (k) { row[k] = extra[k]; });
     var a = queue(); a.push(row); setQueue(a);       // saved on the phone first, so nothing is lost without signal
     try { await flush(); } catch (e) { }
     if (kind === "ping" || kind === "punch_in") FT.sent = Date.now();
     paintCard();
   }
-  function onFix(la, ln, ac) { FT.fix = { la: +(+la).toFixed(6), ln: +(+ln).toFixed(6), ac: Math.round(ac || 0), t: Date.now() }; due(); }
+  // odometer: adds up the distance between good GPS fixes while on duty (ignores jitter, poor fixes and impossible jumps)
+  var OKEY = function () { return "rps_odo_" + (SESS && SESS.id); };
+  function odoGet() { try { return JSON.parse(localStorage.getItem(OKEY())) || { m: 0, last: null }; } catch (e) { return { m: 0, last: null }; } }
+  function odoSet(o) { try { localStorage.setItem(OKEY(), JSON.stringify(o)); } catch (e) { } }
+  function odo() { return odoGet().m || 0; }
+  function odoReset() { var o = odoGet(); o.m = 0; odoSet(o); }
+  function odoAdd(f) {
+    if (!FT.on || f.ac > 50) return;
+    var o = odoGet(), l = o.last;
+    if (l) {
+      var d = hav(l.la, l.ln, f.la, f.ln), s = (f.t - l.t) / 1000;
+      if (d < 25) return;                                   // standing still: GPS wobble, not travel
+      if (s > 0 && d / s > 42) return;   // faster than 150 km/h: a bad GPS jump; keep measuring from the last good point
+      o.m += d;
+    }
+    o.last = { la: f.la, ln: f.ln, t: f.t }; odoSet(o);
+  }
+  function onFix(la, ln, ac) { FT.fix = { la: +(+la).toFixed(6), ln: +(+ln).toFixed(6), ac: Math.round(ac || 0), t: Date.now() }; odoAdd(FT.fix); due(); }
   async function due() {
     if (!FT.on || Date.now() - FT.sent < EVERY - 20e3) return;
     var f = FT.fix && Date.now() - FT.fix.t < 5 * 60e3 ? FT.fix : null;
@@ -154,6 +173,7 @@
     paintCard();
   }
   async function stop() {
+    var o = odoGet(); o.last = null; odoSet(o);
     FT.on = false; clearInterval(FT.timer); FT.timer = null;
     if (FT.watch != null) { try { navigator.geolocation.clearWatch(FT.watch); } catch (e) { } FT.watch = null; }
     if (FT.bg) { try { await plug("BackgroundGeolocation").removeWatcher({ id: FT.bg }); } catch (e) { } FT.bg = null; }
@@ -176,7 +196,7 @@
     if (_dp && !_dp.rpsx) {
       window.doPunch = function (rec, kind) {
         _dp(rec, kind);
-        if (!isField()) return;
+        if (!isField() || (rec && rec.viaTrip)) return;   // trips record their own start / end
         var fix = rec && rec.la != null ? { la: rec.la, ln: rec.ln, ac: rec.ac } : FT.fix;
         if (kind === "in") consent().then(function (ok) { record("punch_in", fix, ok ? null : "Did not agree to tracking"); if (ok) start(); });
         else { record("punch_out", fix); stop(); }
@@ -200,20 +220,97 @@
     addEventListener("online", function () { flush().catch(function () { }); });
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") due(); });
   }
-  // dashboard card for the field employee
+  /* ---------- the trip: Start trip (selfie) → Lunch break → Back from lunch → End trip */
+  var TKEY = function () { return "rps_trip_" + (SESS && SESS.id); };
+  function trip() { try { var t = JSON.parse(localStorage.getItem(TKEY())); if (t && t.day === istDay()) return t; } catch (e) { } return { day: istDay(), st: (typeof openS === "function" && openS()) ? "on" : "off" }; }
+  function setTrip(t) { t.day = istDay(); try { localStorage.setItem(TKEY(), JSON.stringify(t)); } catch (e) { } paintCard(); }
+  var TBUSY = false;
+  async function tripAct(act) {
+    if (TBUSY) return; TBUSY = true; var m = document.getElementById("tr_msg"), say = function (t, bad) { if (m) { m.style.color = bad ? "var(--bad)" : "var(--soft)"; m.textContent = t; } };
+    try {
+      var t = trip();
+      if (act === "start") {
+        if (!(await consent())) return say("Tracking needs your agreement to start the trip.", true);
+        say("Take a selfie to start your trip…");
+        var shot = await selfie(); if (!shot) return say("");
+        say("Getting your location…"); var p = await getPos(), fix = p.err ? FT.fix : { la: p.la, ln: p.ln, ac: p.ac };
+        say("Saving your selfie…");
+        var path = SESS.id + "/" + istDay() + "/start-" + Date.now() + ".jpg";
+        var up = await SB.storage.from("field-photos").upload(path, shot, { contentType: "image/jpeg", upsert: false });
+        if (up.error) return say("Selfie didn’t upload: " + err(up.error) + " Check your internet and try again.", true);
+        var sig = await SB.storage.from("field-photos").createSignedUrl(path, 365 * 86400);
+        await record("trip_start", fix, p.err ? p.err : null, { photo_path: path, photo_url: sig.data && sig.data.signedUrl || null });
+        await start(); setTrip({ st: "on", start: Date.now() });
+        try { if (typeof openS === "function" && !openS()) window.doPunch(fix ? { la: fix.la, ln: fix.ln, ac: fix.ac, ok: true, viaTrip: true } : { ok: true, viaTrip: true }, "in"); } catch (x) { }   // attendance punch in
+        paintCard(); say("Trip started at " + tmIST(Date.now()) + ". Have a good day.");
+      } else if (act === "lunch") {
+        var p2 = await getPos(); await record("lunch_start", p2.err ? FT.fix : { la: p2.la, ln: p2.ln, ac: p2.ac });
+        t.st = "lunch"; t.lunch = Date.now(); setTrip(t); say("Lunch break started at " + tmIST(Date.now()) + ".");
+      } else if (act === "back") {
+        var p3 = await getPos(); await record("lunch_end", p3.err ? FT.fix : { la: p3.la, ln: p3.ln, ac: p3.ac });
+        var mins = t.lunch ? Math.round((Date.now() - t.lunch) / 6e4) : null;
+        t.st = "on"; t.back = Date.now(); setTrip(t); say("Back on the road. Lunch was " + (mins != null ? mins + " minutes" : "recorded") + ".");
+      } else if (act === "end") {
+        if (!confirm("End today’s trip? Tracking stops until you start a new trip.")) return;
+        var p4 = await getPos(), f4 = p4.err ? FT.fix : { la: p4.la, ln: p4.ln, ac: p4.ac };
+        await record("trip_end", f4, p4.err || null);
+        t.st = "done"; t.end = Date.now(); setTrip(t); await stop();
+        try { if (typeof openS === "function" && openS()) window.doPunch(f4 ? { la: f4.la, ln: f4.ln, ac: f4.ac, ok: true, viaTrip: true } : { ok: true, viaTrip: true }, "out"); } catch (x) { }   // attendance punch out
+        paintCard(); say("Trip ended at " + tmIST(Date.now()) + ". Thank you.");
+      }
+    } catch (e) { say(err(e), true); }
+    finally { TBUSY = false; }
+  }
+  // live front-camera selfie (no gallery photos); falls back to the phone's camera app if live video isn't available
+  function selfie() {
+    return new Promise(function (res) {
+      var stream = null, done = function (b) { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); mClose(); res(b); };
+      var toJpeg = function (src, w0, h0) { var s = Math.min(1, 720 / Math.max(w0, h0)), c = document.createElement("canvas"); c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+        var x = c.getContext("2d"); x.drawImage(src, 0, 0, c.width, c.height);
+        x.font = "bold " + Math.round(c.width / 28) + "px sans-serif"; x.fillStyle = "rgba(0,0,0,.55)"; x.fillRect(0, c.height - c.width / 14, c.width, c.width / 14);
+        x.fillStyle = "#fff"; x.fillText((SESS.code || "") + " · " + new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }), 10, c.height - c.width / 40);
+        return new Promise(function (ok) { c.toBlob(ok, "image/jpeg", .8); }); };
+      ask({ k: "_ Start trip", t: "Take a selfie", ok: "Take selfie", no: "Cancel",
+        body: "<div style='position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:3/4;max-height:52vh;margin:0 auto'><video id=sf_v playsinline autoplay muted style='width:100%;height:100%;object-fit:cover;transform:scaleX(-1)'></video></div>" +
+          "<p class=note id=sf_n style='margin-top:8px'>Face the camera in good light. The photo is saved with today’s date, time and your ID.</p>" +
+          "<input type=file id=sf_f accept='image/*' capture=user hidden>",
+        onOk: async function () {
+          var v = document.getElementById("sf_v");
+          if (stream && v.videoWidth) { var b = await toJpeg(v, v.videoWidth, v.videoHeight); done(b); return false; }
+          document.getElementById("sf_f").click(); return "Opening the camera…";
+        },
+        onCancel: function () { if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); res(null); },
+        after: function () {
+          var f = document.getElementById("sf_f");
+          f.onchange = function () { var file = f.files[0]; if (!file) return; var img = new Image(); img.onload = function () { toJpeg(img, img.naturalWidth, img.naturalHeight).then(done); }; img.src = URL.createObjectURL(file); };
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 960 } }, audio: false })
+              .then(function (s) { stream = s; document.getElementById("sf_v").srcObject = s; })
+              .catch(function () { document.getElementById("sf_n").textContent = "Camera preview isn’t available here. Press Take selfie to open the camera."; });
+        } });
+    });
+  }
+  // dashboard card for field staff
   function paintCard() {
     var dash = document.getElementById("dash"); if (!dash || !isField()) return;
     var c = document.getElementById("ft_card");
     if (!c) { c = document.createElement("div"); c.className = "card"; c.id = "ft_card"; var first = dash.querySelector(".card"); dash.insertBefore(c, first ? first.nextSibling : null); }
-    var pend = queue().length;
-    c.innerHTML = "<div class=ttl-r><div><span class=mono>_ Field tracking</span><h3>" + (FT.on ? "On duty · tracking on." : "Off duty · not tracking.") + "</h3></div>" +
-      "<span class='tag " + (FT.on ? "c-mint" : "c-ion") + "'>" + (FT.on ? "Every 15 min" : "Starts at punch in") + "</span></div>" +
-      "<p class=note>" + (FT.on ? (FT.sent ? "Last location sent at " + tmIST(FT.sent) + ". " : "") + (APP ? "Keeps working with the phone locked. Don’t swipe the app away." : "On this browser it only works while the portal is open. Use the RPS Android app in the field.") : "Your location is recorded only between punch in and punch out.") +
+    var t = trip(), pend = queue().length, km = (odo() / 1000).toFixed(1), b = function (a, label, main) { return "<button type=button class='btn " + (main ? "" : "g ") + "s' onclick=\"RPSX.trip('" + a + "')\">" + label + (main ? " <span class=ar>→</span>" : "") + "</button>"; };
+    var head = { off: "Ready to start your trip?", on: "On the road · tracking on.", lunch: "On lunch break.", done: "Trip ended for today." }[t.st] || "";
+    var btns = t.st === "off" ? b("start", "Start trip · selfie", 1) : t.st === "on" ? (t.back ? "" : b("lunch", "Lunch break")) + b("end", "End trip") : t.st === "lunch" ? b("back", "Back from lunch", 1) + b("end", "End trip") : "";
+    c.innerHTML = "<div class=ttl-r><div><span class=mono>_ Today’s trip</span><h3>" + head + "</h3></div>" +
+      "<span class='tag " + (t.st === "on" ? "c-mint" : t.st === "lunch" ? "c-amber" : "c-ion") + "'>" + (t.st === "on" ? "Tracking every 15 min" : t.st === "lunch" ? "Lunch since " + tmIST(t.lunch) : t.st === "done" ? "Ended " + (t.end ? tmIST(t.end) : "") : "Not started") + "</span></div>" +
+      "<div style='display:flex;gap:8px;flex-wrap:wrap;margin:10px 0'>" + btns + "</div>" +
+      "<p class=note id=tr_msg role=status></p>" +
+      "<p class=note>" + (t.start ? "Started " + tmIST(t.start) + ". " : "") + (t.lunch ? "Lunch " + tmIST(t.lunch) + (t.back ? "–" + tmIST(t.back) : "") + ". " : "") +
+      (FT.on && FT.sent ? "Last location " + tmIST(FT.sent) + ". " : "") + (FT.on ? "About " + km + " km since then. " : "") +
+      (t.st === "on" || t.st === "lunch" ? (APP ? "Keeps working with the phone locked. Don’t swipe the app away." : "In a browser this only works while the portal is open. Use the RPS Android app in the field.") : "Location is recorded only during your trip.") +
       (pend ? " <b>" + pend + " waiting to upload</b> (no signal), sent automatically." : "") + "</p>";
   }
 
   /* ---------- 4. Field team (founder + HR) */
-  var KIND = { consent: ["Agreed to tracking", "c-ion"], login: ["Logged in", "c-cyan"], logout: ["Logged out", "c-violet"], punch_in: ["Punched in", "c-mint"], punch_out: ["Punched out", "c-amber"], ping: ["Location", "c-ion"] };
+  var KIND = { consent: ["Agreed to tracking", "c-ion"], login: ["Logged in", "c-cyan"], logout: ["Logged out", "c-violet"], punch_in: ["Punched in", "c-mint"], punch_out: ["Punched out", "c-amber"], ping: ["Location", "c-ion"],
+    trip_start: ["Started trip", "c-mint"], lunch_start: ["Lunch break", "c-amber"], lunch_end: ["Back from lunch", "c-cyan"], trip_end: ["Ended trip", "c-violet"] };
   var FDAY = [], MAP = null;
   async function field() {
     var dEl = document.getElementById("ff_day"), eEl = document.getElementById("ff_emp"), m = document.getElementById("ff_msg");
@@ -225,20 +322,11 @@
       var by = {}; FDAY.forEach(function (r) { (by[r.employee_id] = by[r.employee_id] || { p: r.p, rows: [] }).rows.push(r); });
       var keep = eEl.value; eEl.innerHTML = "<option value=''>Everyone (" + Object.keys(by).length + ")</option>" + Object.keys(by).map(function (k) { var p = by[k].p || {}; return "<option value='" + k + "'>" + esc((p.employee_code || "") + " · " + (p.full_name || "")) + "</option>"; }).join("");
       if (keep && by[keep]) eEl.value = keep;
-      // summary per person
-      document.getElementById("ff_sum").innerHTML = Object.keys(by).map(function (k) {
-        var rows = by[k].rows, p = by[k].p || {}, f = function (kind, last) { var x = rows.filter(function (r) { return r.kind === kind; }); return x.length ? (last ? x[x.length - 1] : x[0]) : null; };
-        var pts = rows.filter(function (r) { return r.lat != null; }), km = 0, gaps = 0;
-        for (var i = 1; i < pts.length; i++) km += hav(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
-        var duty = rows.filter(function (r) { return r.kind === "ping" || r.kind === "punch_in" || r.kind === "punch_out"; });
-        for (var j = 1; j < duty.length; j++) if (duty[j - 1].kind !== "punch_out" && new Date(duty[j].at) - new Date(duty[j - 1].at) > 25 * 60e3) gaps++;
-        var last = pts[pts.length - 1], cell = function (r) { return r ? tmIST(r.at) + (r.lat != null ? " <a class=sm href='" + mapUrl(r.lat, r.lng) + "' target=_blank rel=noopener>map</a>" : "") : "<span class=sm>–</span>"; };
-        return "<tr><td><a href='#' onclick=\"event.preventDefault();document.getElementById('ff_emp').value='" + k + "';RPSX.field()\"><b>" + esc(p.full_name || "") + "</b></a><br><span class=sm>" + esc(p.employee_code || "") + "</span></td>" +
-          "<td>" + cell(f("login")) + "</td><td>" + cell(f("punch_in")) + "</td><td>" + cell(f("punch_out", 1)) + "</td><td>" + cell(f("logout", 1)) + "</td>" +
-          "<td class=n>" + rows.filter(function (r) { return r.kind === "ping"; }).length + "</td><td class=n>" + (km / 1000).toFixed(1) + " km</td>" +
-          "<td>" + (gaps ? "<span class='tag c-fire'>" + gaps + " gap" + (gaps > 1 ? "s" : "") + "</span>" : "<span class='tag c-mint'>OK</span>") + "</td>" +
-          "<td>" + (last ? tmIST(last.at) + " <a class=sm href='" + mapUrl(last.lat, last.lng) + "' target=_blank rel=noopener>map</a>" : "–") + "</td></tr>";
-      }).join("") || "<tr><td colspan=9>" + empty("No field activity on this day. Give employees the “Field sales” role in Access, and they’ll show up here once they punch in.") + "</td></tr>";
+      // summary per person, worked out by the database (trip, lunch, hours, km, gaps, collections)
+      var days = await q(SB.rpc("field_days", { p_emp: null, p_from: day, p_to: day }));
+      document.getElementById("ff_sum").innerHTML = days.map(dayRow).join("") ||
+        "<tr><td colspan=10>" + empty("No field activity on this day. Give employees the “Field sales” or “Field collections” role in Access. They show up here once they start a trip.") + "</td></tr>";
+      selfies(document.getElementById("ff_sum"));
       // one person's timeline and route
       var one = eEl.value && by[eEl.value], det = document.getElementById("ff_one");
       det.hidden = !one;
@@ -252,6 +340,64 @@
         drawMap(rows1.filter(function (r) { return r.lat != null; }));
       }
     } catch (e) { m.style.color = "var(--bad)"; m.textContent = err(e); }
+  }
+  // one day of one person, as a table row (used by the day view and the history)
+  function hm(m) { return m == null ? "–" : Math.floor(m / 60) + "h " + ("0" + (m % 60)).slice(-2) + "m"; }
+  function dayRow(r, hist) {
+    var t = function (ts, la, ln) { return ts ? tmIST(ts) + (la != null ? " <a class=sm href='" + mapUrl(la, ln) + "' target=_blank rel=noopener>map</a>" : "") : "<span class=sm>–</span>"; };
+    var flags = [];
+    if (r.gaps) flags.push("<span class='tag c-fire'>" + r.gaps + " gap" + (r.gaps > 1 ? "s" : "") + "</span>");
+    if (r.lunch_min > 60) flags.push("<span class='tag c-amber'>Long lunch</span>");
+    if (r.trip_start && !r.trip_end && r.day < istDay()) flags.push("<span class='tag c-amber'>Trip not ended</span>");
+    if (r.worked_min != null && r.worked_min < 6 * 60) flags.push("<span class='tag c-amber'>Short day</span>");
+    if (r.trip_start && +r.km < 3) flags.push("<span class='tag c-fire'>Hardly moved</span>");
+    var who = hist ? "<b>" + esc(new Date(r.day + "T00:00:00+05:30").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })) + "</b>"
+      : "<a href='#' onclick=\"event.preventDefault();document.getElementById('ff_emp').value='" + r.employee_id + "';RPSX.field()\"><b>" + esc(r.full_name || "") + "</b></a><br><span class=sm>" + esc(r.employee_code || "") + "</span>";
+    return "<tr><td>" + who + "</td>" +
+      "<td>" + (r.selfie_path ? "<img data-selfie='" + esc(r.selfie_path) + "' alt='Start selfie' style='width:44px;height:44px;border-radius:10px;object-fit:cover;vertical-align:middle;margin-right:6px;background:#1a1d26;cursor:zoom-in'>" : "") + t(r.trip_start, r.start_lat, r.start_lng) + "</td>" +
+      "<td>" + (r.lunch_start ? tmIST(r.lunch_start) + "–" + (r.lunch_end ? tmIST(r.lunch_end) : "…") + (r.lunch_min != null ? "<br><span class=sm>" + r.lunch_min + " min</span>" : "") : "<span class=sm>–</span>") + "</td>" +
+      "<td>" + t(r.trip_end, r.end_lat, r.end_lng) + "</td><td class=n>" + hm(r.worked_min) + "</td><td class=n><b>" + (+r.km).toFixed(1) + " km</b></td>" +
+      "<td class=n>" + r.points + "</td><td class=n>" + (r.assigned ? r.visited + "/" + r.assigned + "<br><span class=sm>₹" + Math.round(r.collected).toLocaleString("en-IN") + " / ₹" + Math.round(r.due).toLocaleString("en-IN") + "</span>" : r.visited ? r.visited + " visits" : "–") + "</td>" +
+      "<td>" + (flags.join(" ") || "<span class='tag c-mint'>OK</span>") + "</td></tr>";
+  }
+  // selfies are private: load each with a short-lived link, click to enlarge
+  async function selfies(root) {
+    var imgs = root.querySelectorAll("img[data-selfie]");
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i]; try { var r = await SB.storage.from("field-photos").createSignedUrl(im.getAttribute("data-selfie"), 3600); if (r.data) { im.src = r.data.signedUrl; im.onclick = (function (u) { return function () { window.open(u, "_blank", "noopener"); }; })(r.data.signedUrl); } } catch (e) { }
+    }
+  }
+  // HR: one person, date to date
+  var HIST = [];
+  async function history() {
+    var e = document.getElementById("fh_emp"), f = document.getElementById("fh_from"), t = document.getElementById("fh_to");
+    if (!f.value) { var d = new Date(Date.now() + 330 * 6e4); f.value = d.toISOString().slice(0, 8) + "01"; }
+    if (!t.value) t.value = istDay();
+    msg2("fh_msg", "");
+    try {
+      if (!e.options.length) {
+        var staff = []; try { staff = await q(SB.rpc("sales_staff")); } catch (x) { }
+        staff = staff.filter(function (p) { return (p.roles || []).some(function (r) { return r === "field_sales" || r === "collections"; }); });
+        e.innerHTML = "<option value=''>Choose a person</option>" + staff.map(function (p) { return "<option value='" + p.id + "'>" + esc((p.employee_code || "") + " · " + (p.full_name || "")) + "</option>"; }).join("");
+      }
+      if (!e.value) { document.getElementById("fh_tb").innerHTML = "<tr><td colspan=9>" + empty("Choose a person to see every day from the start date to the end date.") + "</td></tr>"; return; }
+      HIST = await q(SB.rpc("field_days", { p_emp: e.value, p_from: f.value, p_to: t.value }));
+      var T = HIST.reduce(function (a, r) { a.km += +r.km || 0; a.w += r.worked_min || 0; a.d += r.trip_start ? 1 : 0; a.g += r.gaps || 0; a.c += +r.collected || 0; a.due += +r.due || 0; a.l += r.lunch_min || 0; return a; }, { km: 0, w: 0, d: 0, g: 0, c: 0, due: 0, l: 0 });
+      document.getElementById("fh_tb").innerHTML = HIST.map(function (r) { return dayRow(r, true); }).join("") +
+        (HIST.length ? "<tr style='border-top:2px solid var(--line-2)'><td><b>" + T.d + " days</b></td><td colspan=3 class=sm>Average lunch " + (T.d ? Math.round(T.l / T.d) : 0) + " min · " + T.g + " gaps in total</td>" +
+          "<td class=n><b>" + hm(T.w) + "</b><br><span class=sm>" + (T.d ? hm(Math.round(T.w / T.d)) + " / day" : "") + "</span></td><td class=n><b>" + T.km.toFixed(1) + " km</b><br><span class=sm>" + (T.d ? (T.km / T.d).toFixed(1) + " / day" : "") + "</span></td>" +
+          "<td></td><td class=n>" + (T.due ? "₹" + Math.round(T.c).toLocaleString("en-IN") + "<br><span class=sm>of ₹" + Math.round(T.due).toLocaleString("en-IN") + "</span>" : "") + "</td><td></td></tr>" : "<tr><td colspan=9>" + empty("No trips in these dates.") + "</td></tr>");
+      selfies(document.getElementById("fh_tb"));
+    } catch (x) { msg2("fh_msg", err(x), true); }
+  }
+  function msg2(id, t, bad) { var m = document.getElementById(id); if (m) { m.style.color = bad ? "var(--bad)" : "var(--soft)"; m.textContent = t; } }
+  async function historyCsv() {
+    var e = document.getElementById("fh_emp"), name = e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : "";
+    await saveFile("RPS-field-history-" + name.split(" · ")[0] + "-" + document.getElementById("fh_from").value + "-to-" + document.getElementById("fh_to").value + ".csv", "text/csv;charset=utf-8", csvText(
+      ["Date", "Employee ID", "Name", "Trip start", "Start map", "Selfie", "Lunch start", "Lunch end", "Lunch (min)", "Trip end", "End map", "Worked (h:mm)", "Km", "Location points", "Gaps", "Customers assigned", "Visited", "Due (₹)", "Collected (₹)"],
+      HIST.map(function (r) { var tm = function (x) { return x ? tmIST(x) : ""; };
+        return [r.day, r.employee_code, r.full_name, tm(r.trip_start), r.start_lat != null ? mapUrl(r.start_lat, r.start_lng) : "", r.selfie_url || "", tm(r.lunch_start), tm(r.lunch_end), r.lunch_min,
+          tm(r.trip_end), r.end_lat != null ? mapUrl(r.end_lat, r.end_lng) : "", r.worked_min != null ? Math.floor(r.worked_min / 60) + ":" + ("0" + r.worked_min % 60).slice(-2) : "", r.km, r.points, r.gaps, r.assigned, r.visited, r.due, r.collected]; })));
   }
   async function drawMap(pts) {
     var el = document.getElementById("ff_map"); if (!pts.length) { el.innerHTML = empty("No locations recorded for this day."); return; }
@@ -312,8 +458,14 @@
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><input type="date" id="ff_day" onchange="RPSX.field()" style="margin:0;width:auto"><select id="ff_emp" onchange="RPSX.field()" style="margin:0;width:auto;min-width:200px"></select>' +
       '<button type=button class="btn g s" onclick="RPSX.field()">Refresh</button><button type=button class="btn g s" onclick="RPSX.fieldCsv()">Download CSV</button></div></div>' +
       '<p class="note" id="ff_msg" role="status"></p>' +
-      '<div class="tw"><table><thead><tr><th>Employee</th><th>Logged in</th><th>Punched in</th><th>Punched out</th><th>Logged out</th><th class="n">Pings</th><th class="n">Travelled</th><th>15-min check</th><th>Last seen</th></tr></thead><tbody id="ff_sum"></tbody></table></div>' +
-      '<p class="note">“Gap” means no location for more than 25 minutes while on duty: phone off, no signal, GPS off or the app was closed. Rows upload late when there was no signal, so check again later.</p></div>' +
+      '<div class="tw"><table><thead><tr><th>Employee</th><th>Start · selfie</th><th>Lunch</th><th>End</th><th class="n">Worked</th><th class="n">Travelled</th><th class="n">Points</th><th class="n">Collections</th><th>Check</th></tr></thead><tbody id="ff_sum"></tbody></table></div>' +
+      '<p class="note">“Gap” means no location for more than 25 minutes during the trip (lunch doesn’t count): phone off, no signal, GPS off or the app was closed. Rows upload late when there was no signal, so check again later.</p></div>' +
+      '<div class="card" id="fh_box"><div class="ttl-r"><div><span class="mono">_ History · date to date</span><h3>One person, every day.</h3></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><select id="fh_emp" onchange="RPSX.history()" style="margin:0;width:auto;min-width:200px"></select>' +
+      '<input type="date" id="fh_from" onchange="RPSX.history()" style="margin:0;width:auto" aria-label="From"><input type="date" id="fh_to" onchange="RPSX.history()" style="margin:0;width:auto" aria-label="To">' +
+      '<button type=button class="btn g s" onclick="RPSX.historyCsv()">Download CSV</button></div></div><p class="note" id="fh_msg" role="status"></p>' +
+      '<div class="tw"><table><thead><tr><th>Day</th><th>Start · selfie</th><th>Lunch</th><th>End</th><th class="n">Worked</th><th class="n">Travelled</th><th class="n">Points</th><th class="n">Collections</th><th>Check</th></tr></thead><tbody id="fh_tb"></tbody></table></div>' +
+      '<p class="note">Worked = trip start to trip end, minus lunch. Km is added up on the phone as they move, so it is close to the real road distance. Each finished day is also copied to the “Daily summary” tab of the Google Sheet.</p></div>' +
       '<div class="card" id="ff_one" hidden><div class="ttl-r"><div><span class="mono">_ Route</span><h3>The day on the map.</h3></div></div>' +
       '<div id="ff_map" style="height:380px;border-radius:14px;overflow:hidden;margin:10px 0 16px;background:#0b0d13"></div>' +
       '<div class="tw"><table><thead><tr><th>Time</th><th>Event</th><th>Location</th><th class="n">Accuracy</th><th class="n">Battery</th><th>From</th><th>Note</th></tr></thead><tbody id="ff_tl"></tbody></table></div></div>' +
@@ -332,14 +484,14 @@
       var _n = S.nav; S.nav = function () { var L = _n.apply(this, arguments); if (window.SESS && salesy() && !L.some(function (x) { return x[0] === "senq"; })) L.push(["senq", "Website enquiries"]); return L; }; S.nav.rpsx = 1;
     }
     if (window.R && typeof R === "object") {
-      R.ffield = function () { field(); sheetsLoad(); };
+      R.ffield = function () { field(); history(); sheetsLoad(); };
       R.senq = enquiries;
-      var _d = R.dash; if (_d && !_d.rpsx) { R.dash = function () { _d.apply(this, arguments); paintCard(); }; R.dash.rpsx = 1; }
+      var _d = R.dash; if (_d && !_d.rpsx) { R.dash = function () { try { return _d.apply(this, arguments); } finally { paintCard(); } }; R.dash.rpsx = 1; }
     }
     if (window.S && S.R) { var _l = S.R.sleads; if (_l && !_l.rpsx) { S.R.sleads = function () { leadsButtons(); return _l.apply(this, arguments); }; S.R.sleads.rpsx = 1; } }
   }
 
-  window.RPSX = { exportLeads: exportLeads, enquiries: enquiries, enqSet: enqSet, enqCsv: enqCsv, field: field, fieldCsv: fieldCsv, sheetsSave: sheetsSave,
-    util: { q: q, err: err, empty: empty, saveFile: saveFile, csvText: csvText, load: load, css: css, istDay: istDay, tmIST: tmIST, dtIST: dtIST, isField: isField, lastFix: function () { return FT.fix; } } };
+  window.RPSX = { exportLeads: exportLeads, enquiries: enquiries, enqSet: enqSet, enqCsv: enqCsv, field: field, fieldCsv: fieldCsv, sheetsSave: sheetsSave, trip: tripAct, history: history, historyCsv: historyCsv,
+    util: { q: q, err: err, empty: empty, saveFile: saveFile, csvText: csvText, load: load, css: css, istDay: istDay, tmIST: tmIST, dtIST: dtIST, isField: isField, lastFix: function () { return FT.fix; }, _fix: onFix, _odo: odo } };
   sections(); menus(); hook();
 })();
