@@ -36,6 +36,16 @@ Deno.serve(async (req) => {
 
   // floods: at most 3 enquiries from one network every 10 minutes (stored as a one-way hash, never the raw IP)
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+
+  // bot check (Cloudflare Turnstile): enforced as soon as the TURNSTILE_SECRET secret is set in Supabase
+  const tsSecret = Deno.env.get("TURNSTILE_SECRET");
+  if (tsSecret) {
+    const token = clean(b.cf, 2048);
+    if (!token) return json(400, { ok: false, error: "Please complete the quick check above the button, then send again." });
+    const v = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST", body: new URLSearchParams({ secret: tsSecret, response: token, remoteip: ip }) }).then((r) => r.json()).catch(() => null);
+    if (!v || v.success !== true) return json(400, { ok: false, error: "The quick check didn’t pass. Please try it again." });
+  }
   const salt = Deno.env.get("SUPABASE_URL") ?? "";
   const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + ip))))
     .slice(0, 12).map((x) => x.toString(16).padStart(2, "0")).join("");
