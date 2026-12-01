@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://rcnvbrpoheefipuaxlmx.supabase.co https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://rcnvbrpoheefipuaxlmx.supabase.co wss://rcnvbrpoheefipuaxlmx.supabase.co https://cdn.sheetjs.com https://unpkg.com; media-src 'self' blob: mediastream:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <link rel="manifest" href="manifest.webmanifest">
@@ -535,7 +538,7 @@ html.has-cur input:not([type=checkbox]):not([type=radio]),html.has-cur textarea,
 <div class="card npanel" id="npanel" hidden><div class="ttl-r" style="margin-bottom:6px"><div><span class="mono">_ Your tasks</span><h3>Notifications.</h3></div><button class="btn g s" onclick="bellClose()">Close</button></div><div id="nlist"></div><div id="nopts"></div></div>
 <div class="mdl" id="mdl" hidden><div class="card mbox" role="dialog" aria-modal="true" aria-labelledby="m_t"><span class="mono" id="m_k"></span><h3 id="m_t"></h3><div id="m_b"></div><p class="msg" id="m_msg" style="color:var(--bad)"></p><div class="mact"><button class="btn g" id="m_no" onclick="mCancel()">Cancel</button><button class="btn" id="m_ok">OK</button></div></div></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js" integrity="sha384-BWcjm9OdFth9TbhCxZPdm+gAOUMAzQy9nmTs12ioXdCcbVnJaPMn+fMUoQCLt60R" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 /* ---------- SALES CRM: the same database as the rest of the portal; every rule is enforced by the database ---------- */
 var S=(function(){
@@ -2148,7 +2151,7 @@ document.addEventListener("keydown",function(e){if(e.target&&e.target.id=="mayaI
   cur.style.transform="translate3d("+x.toFixed(1)+"px,"+y.toFixed(1)+"px,0)";cur.classList.toggle("hot",hot);cur.classList.toggle("txt",tf);requestAnimationFrame(frame)}
  requestAnimationFrame(frame)})();
 </script>
-<script src="crm-extra.js?v=3"></script>
+<script src="crm-extra.js?v=4"></script>
 <script src="collections.js?v=1"></script>
 <script>if("serviceWorker" in navigator)window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})});</script>
 </body>

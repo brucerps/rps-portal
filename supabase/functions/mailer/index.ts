@@ -17,10 +17,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const fmtDay = (d: string) => new Date(`${d}T00:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Kolkata" });
 const fmtTime = (t: string) => new Date(t).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
   const url = Deno.env.get("SUPABASE_URL")!;
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || pick("SUPABASE_SECRET_KEYS")!;
   const db = createClient(url, service, { auth: { persistSession: false } });
+  // only the scheduled job may run this: it sends the key kept in integration_settings.cron_key
+  if (req.method !== "POST") return json(405, { error: "Use POST" });
+  const cronKey = (await db.from("integration_settings").select("cron_key").eq("id", 1).maybeSingle()).data?.cron_key;
+  const given = req.headers.get("x-cron-key") ?? "";
+  let diff = !cronKey || given.length !== cronKey.length ? 1 : 0;   // constant-time compare
+  if (!diff) for (let i = 0; i < cronKey.length; i++) diff |= cronKey.charCodeAt(i) ^ given.charCodeAt(i);
+  if (diff) return json(401, { error: "Not allowed" });
   const out: Record<string, unknown> = {};
 
   // 1. Morning briefing, once a day at 8:15 IST (not on Sundays)

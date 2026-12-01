@@ -38,7 +38,9 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   }
   function csvText(head, rows) {
-    var c = function (v) { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var c = function (v) { v = v == null ? "" : String(v);
+      if (/^(=|@|[+-][^0-9\s]|\t|\r)/.test(v)) v = "'" + v;   // stop spreadsheet formula injection
+      return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
     return "﻿" + [head].concat(rows).map(function (r) { return r.map(c).join(","); }).join("\r\n");
   }
 

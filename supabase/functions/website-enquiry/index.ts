@@ -4,7 +4,7 @@
 // copies the row to the Google Sheet.
 import { createClient } from "npm:@supabase/supabase-js@2.117.3";
 
-const ALLOWED = ["https://rockpapersscissors.in", "https://www.rockpapersscissors.in", "https://brucerps.github.io", "http://localhost:8811"];
+const ALLOWED = ["https://rockpapersscissors.in", "https://www.rockpapersscissors.in", "https://brucerps.github.io"];
 const pick = (n: string) => { try { const o = JSON.parse(Deno.env.get(n) ?? "{}"); return (o.default ?? Object.values(o)[0]) as string | undefined; } catch { return undefined; } };
 const clean = (v: unknown, max: number) => { const s = String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim(); return s ? s.slice(0, max) : null; };
 
@@ -44,6 +44,9 @@ Deno.serve(async (req) => {
   const since = new Date(Date.now() - 10 * 60000).toISOString();
   const { count } = await db.from("website_enquiries").select("id", { count: "exact", head: true }).eq("ip_hash", hash).gte("created_at", since);
   if ((count ?? 0) >= 3) return json(429, { ok: false, error: "We’ve got your messages already. We’ll call you shortly." });
+  // site-wide cap, in case a bot rotates networks: at most 40 enquiries an hour in total
+  const { count: hourly } = await db.from("website_enquiries").select("id", { count: "exact", head: true }).gte("created_at", new Date(Date.now() - 3600e3).toISOString());
+  if ((hourly ?? 0) >= 40) return json(429, { ok: false, error: "We’re getting a lot of messages right now. Please call or WhatsApp us on +91 63620 12456." });
 
   const { error } = await db.from("website_enquiries").insert({
     name, phone, email, company: clean(b.company, 160), service: clean(b.service, 120), budget: clean(b.budget, 60),

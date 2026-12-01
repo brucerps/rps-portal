@@ -45,7 +45,7 @@ function doGet() { return out({ ok: true, app: 'RPS Data bridge' }); }
 
 function enquiry(d) {
   tab('Website enquiries', ['Received (IST)', 'Name', 'Phone', 'Email', 'Business', 'Wants', 'Budget', 'Message', 'Page', 'Status', 'ID'])
-    .appendRow([d.at, d.name, txt(d.phone), d.email, d.company, d.service, d.budget, d.message, d.page, 'New', d.id]);
+    .appendRow(safeRow([d.at, d.name, txt(d.phone), d.email, d.company, d.service, d.budget, d.message, d.page, 'New', d.id]));
 }
 
 var KIND = { consent: 'Agreed to tracking', login: 'Logged in', logout: 'Logged out', punch_in: 'Punched in', punch_out: 'Punched out', ping: 'Location (15 min)',
@@ -55,6 +55,7 @@ function track(d) {
   var map = (d.lat != null && d.lng != null) ? 'https://www.google.com/maps?q=' + d.lat + ',' + d.lng : '';
   var row = [d.at, d.code, d.name, KIND[d.kind] || d.kind, d.lat, d.lng, d.accuracy, map, d.km || 0, d.battery, d.source, d.photo || '', d.note];
   var head = ['Time (IST)', 'Employee ID', 'Name', 'Event', 'Latitude', 'Longitude', 'Accuracy (m)', 'Map', 'Km since last', 'Battery %', 'From', 'Selfie', 'Note'];
+  row = safeRow(row);
   tab('Field activity', head).appendRow(row);
   var name = (String(d.code || 'Unknown') + ' · ' + String(d.name || '')).slice(0, 90).replace(/[\[\]*?:\/\\]/g, '');
   tab(name, head).appendRow(row);
@@ -65,7 +66,7 @@ function collectionVisit(d) {
   var map = (d.lat != null && d.lng != null) ? 'https://www.google.com/maps?q=' + d.lat + ',' + d.lng : '';
   var where = d.distance_m == null ? (map ? 'Location saved' : 'No GPS') : (d.distance_m <= 200 ? 'At house' : d.distance_m + ' m away');
   tab('Collection visits', ['Time (IST)', 'Employee ID', 'Employee', 'Customer', 'Loan / account', 'Due date', 'Amount due', 'Outcome', 'Amount received', 'Paid by', 'Promised on', 'Where', 'Map', 'Note'])
-    .appendRow([d.at, d.code, d.name, d.customer, d.ref, d.due_date, d.amount_due, OUTCOME[d.outcome] || d.outcome, d.amount || 0, d.mode, d.promise, where, map, d.note]);
+    .appendRow(safeRow([d.at, d.code, d.name, d.customer, d.ref, d.due_date, d.amount_due, OUTCOME[d.outcome] || d.outcome, d.amount || 0, d.mode, d.promise, where, map, d.note]));
 }
 
 // one row per person per finished day: HR filters this tab by name to see date-to-date history
@@ -74,6 +75,7 @@ function daySummary(d) {
     'Worked', 'Km travelled', 'Location points', 'Gaps (>25 min)', 'Customers assigned', 'Visited', 'Due (₹)', 'Collected (₹)'];
   var row = [txt(d.day), d.code, d.name, d.trip_start, d.start_map, d.selfie, d.lunch_start, d.lunch_end, d.lunch_min, d.trip_end, d.end_map,
     d.worked, d.km, d.points, d.gaps, d.assigned, d.visited, d.due, d.collected];
+  row = safeRow(row);
   var sh = tab('Daily summary', head), last = sh.getLastRow();
   // a second "end trip" on the same day replaces that day's row instead of adding another
   if (last > 1) {
@@ -97,7 +99,7 @@ function leads(rows) {
         if (v == null) return '';
         if (k === 'next_action_at' || k === 'created_at') return Utilities.formatDate(new Date(v), TZ, 'yyyy-MM-dd HH:mm');
         if (k === 'phone') return txt(v);
-        return v;
+        return safe(v);
       });
     });
     sh.getRange(2, 1, values.length, head.length).setValues(values);
@@ -116,6 +118,10 @@ function tab(name, head) {
   }
   return sh;
 }
+
+// text that starts like a formula (=, @, or +/- followed by a non-digit) is stored as plain text, never run
+function safe(v) { return typeof v === 'string' && /^(=|@|[+-][^0-9\s]|\t|\r)/.test(v) ? "'" + v : v; }
+function safeRow(r) { return r.map(safe); }
 
 function txt(v) { return v == null || v === '' ? '' : "'" + v; }  // keep +91 numbers as text
 function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
