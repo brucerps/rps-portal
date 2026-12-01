@@ -308,7 +308,7 @@ html.has-cur input:not([type=checkbox]):not([type=radio]),html.has-cur textarea,
   <p class="lead">Every workday starts as a raw idea. Punch in, take on tasks from your crew, and close the day with a work report.</p>
   <div class="abox">
    <span class="mono" style="display:block;margin-bottom:14px">_ Employee login</span>
-   <label for="l_id">Employee ID or work email</label><input id="l_id" autocomplete="username" placeholder="e.g. RPS001" onkeydown="if(event.key=='Enter')$('l_pw').focus()">
+   <label for="l_id">Work email</label><input id="l_id" type="email" inputmode="email" autocomplete="username" placeholder="you@rockpapersscissors.in" onkeydown="if(event.key=='Enter')$('l_pw').focus()">
    <label for="l_pw">Password</label><div class="pw"><input id="l_pw" type="password" autocomplete="current-password" placeholder="Your password" onkeydown="if(event.key=='Enter')login()"><button type="button" onclick="eye('l_pw',this)">Show</button></div>
    <button class="btn w" id="l_go" onclick="login()">Enter the portal <span class="ar">→</span></button><p style="margin:12px 0 0;text-align:center"><a href="#" class="mono" style="color:var(--soft)" onclick="event.preventDefault();forgot()">Forgot password?</a></p>
    <p id="amsg" class="msg" style="color:var(--bad)"></p>
@@ -1051,7 +1051,7 @@ async function resume(){var r=await SB.rpc("portal_session");
  enter(FOUND?"fover":"dash");return true}
 /* invite and password-reset emails land here with the link type in the address */
 function setPw(title){ask({k:"_ Your password",t:title,ok:"Save password",noCancel:true,
- body:"<p class=note style='margin-bottom:12px'>Use at least 10 characters. You’ll sign in with your Employee ID or work email and this password.</p><label for=m_in>New password</label><input id=m_in type=password autocomplete=new-password><label for=m_in2>Type it again</label><input id=m_in2 type=password autocomplete=new-password>",
+ body:"<p class=note style='margin-bottom:12px'>Use at least 10 characters. You’ll sign in with your work email and this password.</p><label for=m_in>New password</label><input id=m_in type=password autocomplete=new-password><label for=m_in2>Type it again</label><input id=m_in2 type=password autocomplete=new-password>",
  onOk:async function(){var a=$("m_in").value,b=$("m_in2").value;if(a.length<10)return"Use at least 10 characters.";if(a!==b)return"The two passwords don’t match.";
   var r=await SB.auth.updateUser({password:a});if(r.error)return friendly(r.error);LINK=null;history.replaceState(null,"",location.pathname);
   setTimeout(async function(){if(await resume())toast("Password saved","Use it next time you sign in.",null,"c-mint")},0)}})}
@@ -1100,12 +1100,11 @@ $("m_ok").onclick=async function(){if(!MOK){mClose();return}var b=$("m_ok");if(b
 document.addEventListener("keydown",function(e){if(e.key=="Escape"&&!$("mdl").hidden&&!$("m_no").hidden)mCancel()});
 
 async function login(){audioUnlock();await READY;var raw=$("l_id").value.trim(),pw=$("l_pw").value,b=$("l_go");
- if(!raw||!pw){amsg("Enter your Employee ID (or work email) and password.");return}
+ if(!raw||!pw){amsg("Enter your work email and password.");return}
+ if(raw.indexOf("@")<0){amsg("Sign in with your work email now, not your Employee ID. Ask HR if you’re not sure which email is yours.");return}
  if(!SB){amsg("The sign-in service didn’t load. Check your connection and refresh the page.");return}
  b.disabled=true;amsg("Signing in…",null);
  try{var email=raw;
-  if(raw.indexOf("@")<0){var r=await SB.rpc("portal_login_email",{p_code:raw});if(r.error)throw r.error;
-   if(!r.data){amsg("No active account for “"+raw+"”. Employee IDs are created by HR, so please contact HR.");return}email=r.data}
   var s=await SB.auth.signInWithPassword({email:email,password:pw});if(s.error){amsg(friendly(s.error));return}
   $("l_pw").value="";await resume()}
  catch(e){amsg(friendly(e))}finally{b.disabled=false}}
