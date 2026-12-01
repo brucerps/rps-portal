@@ -39,3 +39,15 @@ select cron.alter_job(j.jobid, command := $cmd$select net.http_post(url := 'http
   headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-key', (select cron_key from public.integration_settings where id = 1)),
   body := '{"source":"cron"}'::jsonb, timeout_milliseconds := 5000)$cmd$)
 from cron.job j where j.jobname = 'rps-mailer';
+-- 5. Backend-only functions stay backend-only (the loop above must not widen them to signed-in users).
+do $$
+declare f record;
+begin
+  for f in select p.oid::regprocedure sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and p.prosecdef and p.proname in ('engine_add_lead','engine_claim_batch','engine_known_companies','engine_plan_today',
+      'expected_band','find_possible_duplicates_engine','is_suppressed','maya_log_run','purge_unused_employee','refresh_next_action','score_band')
+  loop
+    execute format('revoke execute on function %s from public, anon, authenticated', f.sig);
+    execute format('grant execute on function %s to service_role', f.sig);
+  end loop;
+end $$;
