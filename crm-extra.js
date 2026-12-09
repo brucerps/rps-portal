@@ -56,7 +56,8 @@
         var n = await q(SB.rpc("push_leads_to_sheet"));
         m.style.color = "var(--ok)"; m.textContent = n + " leads sent. They appear in the “Leads” tab of your RPS Data sheet within a minute."; return;
       }
-      var rows = await q(SB.rpc("leads_export"));
+      // only leads still in play: invalid / lost / won stay out of the file
+      var rows = (await q(SB.rpc("leads_export"))).filter(function (r) { return ["invalid", "lost", "won"].indexOf(r.status) < 0; });
       var fmt = function (r, k) { var v = r[k]; return (k === "next_action_at" || k === "created_at") && v ? dtIST(v) : v; };
       var data = rows.map(function (r) { return LH.map(function (h) { return fmt(r, h[0]); }); }), head = LH.map(function (h) { return h[1]; });
       var stamp = istDay(), name = "RPS-leads-" + stamp;
@@ -67,14 +68,15 @@
         var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Leads");
         await saveFile(name + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", new Uint8Array(XLSX.write(wb, { bookType: "xlsx", type: "array" })));
       }
-      m.style.color = "var(--ok)"; m.textContent = rows.length + " leads saved" + (APP ? ". Pick where to keep the file." : " to your Downloads.");
+      m.style.color = "var(--ok)"; m.textContent = rows.length + " active leads saved" + (APP ? ". Pick where to keep the file." : " to your Downloads.") +
+        (kind === "csv" ? " To open it in Google Sheets: sheets.new → File → Import → Upload this file." : "");
     } catch (e) { m.style.color = "var(--bad)"; m.textContent = err(e); }
   }
   function leadsButtons() {
     var g = document.getElementById("sl_imp"); if (!g || document.getElementById("sl_dl")) return;
     var box = document.createElement("span"); box.id = "sl_dl"; box.style.cssText = "display:contents";
     box.innerHTML = "<button type=button class='btn g s' onclick=\"RPSX.exportLeads('xlsx')\">Download Excel</button>" +
-      "<button type=button class='btn g s' onclick=\"RPSX.exportLeads('csv')\">CSV</button>" +
+      "<button type=button class='btn g s' onclick=\"RPSX.exportLeads('csv')\" title='CSV file that opens in Google Sheets'>Download for Google Sheets (CSV)</button>" +
       (FOUND ? "<button type=button class='btn g s' onclick=\"RPSX.exportLeads('sheet')\">Send to Google Sheet</button>" : "");
     g.parentNode.appendChild(box);
     var p = document.createElement("p"); p.className = "note"; p.id = "sl_dlmsg"; p.setAttribute("role", "status"); p.style.margin = "8px 0 0";
